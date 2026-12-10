@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}}</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 24px; background: #f4f6f9; color: #1b263b; }
+    .box { max-width: 780px; margin: auto; background: #fff; padding: 20px; border-radius: 8px; }
+    .cards { display: flex; gap: 10px; flex-wrap: wrap; margin: 14px 0; }
+    .card { background: #eef3f8; padding: 10px 14px; border-radius: 6px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th, td { border: 1px solid #d0d7de; padding: 7px 9px; text-align: left; }
+    th { background: #1b263b; color: #fff; }
+    button { margin-top: 14px; padding: 8px 14px; cursor: pointer; }
+    @media print { button { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>{{.Title}}</h1>
+    <p><b>Предмет:</b> {{.Subject}} | <b>Режим:</b> {{.Mode}} | <b>Джерело:</b> {{.Source}}</p>
+    <p><b>Отримано:</b> {{.CollectedAt}} | <b>Сформовано:</b> {{.GeneratedAt}}</p>
+
+    <div class="cards">
+      <div class="card">Кількість: <b>{{len .Values}}</b></div>
+      <div class="card">Сума: <b>{{.Result.Sum}}</b></div>
+      <div class="card">Мін / Макс: <b>{{.Result.Min}} / {{.Result.Max}}</b></div>
+      <div class="card">Середнє: <b>{{printf "%.2f" .Result.Avg}}</b></div>
+    </div>
+
+    <p><b>Повтори:</b> {{range $k, $v := .Result.Frequencies}}[{{$k}}: {{$v}}] {{end}}</p>
+
+    <table>
+      <tr><th>Позиція</th><th>Значення</th></tr>
+      {{range $i, $v := .Values}}
+      <tr><td>{{$i}}</td><td>{{$v}}</td></tr>
+      {{end}}
+    </table>
+
+    <p style="font-size:13px;color:#57606a;">Показники обчислено в Go; середнє у звіті показано з 2 знаками після крапки.</p>
+    <button type="button" id="print-btn" hidden>Друк</button>
+  </div>
+  <script>
+    const b = document.getElementById("print-btn");
+    if (b) { b.hidden = false; b.onclick = () => window.print(); }
+  </script>
+</body>
+</html>

@@ -1,29 +1,98 @@
 package analyzer
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/compilyator/VNTU_GoLang/labs/Lab2Data/footballgoals"
 )
 
-type AnalysisResult struct {
-	Sum, Min, Max int
-	Avg           float64
-	Frequencies   map[int]int
+const maxJSONBytes = 1 << 20
+
+type Dataset struct {
+	SchemaVersion int    `json:"schemaVersion"`
+	Variant       int    `json:"variant"`
+	Subject       string `json:"subject"`
+	Source        string `json:"source"`
+	CollectedAt   string `json:"collectedAt"`
+	Seed          int64  `json:"seed"`
+	Values        []int  `json:"values"`
 }
 
-// Validate перевіряє вхідні параметри
+type AnalysisResult struct {
+	Sum         int
+	Min         int
+	Max         int
+	Avg         float64
+	Frequencies map[int]int
+}
+
+type ReportData struct {
+	Title       string
+	Mode        string
+	Source      string
+	Subject     string
+	CollectedAt string
+	GeneratedAt string
+	Result      AnalysisResult
+	Values      []int
+}
+
 func Validate(count int, competition string) (string, error) {
 	competition = strings.TrimSpace(competition)
 	if count < 5 || count > 100 {
-		return "", errors.New("count must be between 5 and 100")
+		return "", errors.New("count має бути в межах 5..100")
 	}
 	if competition == "" || len(competition) > 100 {
-		return "", errors.New("competition cannot be empty")
+		return "", errors.New("competition має містити 1..100 байтів")
 	}
 	return competition, nil
+}
+
+func CountFrequencies(values []int) map[int]int {
+	freq := make(map[int]int)
+	for _, v := range values {
+		freq[v]++
+	}
+	return freq
+}
+
+func AnalyzeSlice(values []int) (AnalysisResult, error) {
+	if len(values) < 5 || len(values) > 100 {
+		return AnalysisResult{}, errors.New("кількість значень має бути в межах 5..100")
+	}
+
+	sum := 0
+	minVal := values[0]
+	maxVal := values[0]
+	for _, v := range values {
+		if v < 0 || v > 10000 {
+			return AnalysisResult{}, errors.New("значення має бути в межах 0..10000")
+		}
+		sum += v
+		if v < minVal {
+			minVal = v
+		}
+		if v > maxVal {
+			maxVal = v
+		}
+	}
+
+	return AnalysisResult{
+		Sum:         sum,
+		Min:         minVal,
+		Max:         maxVal,
+		Avg:         float64(sum) / float64(len(values)),
+		Frequencies: CountFrequencies(values),
+	}, nil
 }
 
 func ParseCalculationNumbers(input string) ([]int, error) {
@@ -32,59 +101,117 @@ func ParseCalculationNumbers(input string) ([]int, error) {
 		return nil, nil
 	}
 
-	result := make([]int, 0, len(parts))
+	out := make([]int, 0, len(parts))
 	for _, s := range parts {
-		num, err := strconv.Atoi(s)
+		n, err := strconv.Atoi(s)
 		if err != nil {
-			return nil, errors.New("некоректне число у calculation: " + s)
+			return nil, fmt.Errorf("некоректне число у calculation: %q", s)
 		}
-		result = append(result, num)
+		out = append(out, n)
 	}
-
-	return result, nil
+	return out, nil
 }
 
-func CalcFrequencies(nums []int) map[int]int {
-	freq := make(map[int]int)
-	for _, v := range nums {
-		freq[v]++
+func GenerateValues(count int, subject string, useSeed bool, seed int64) ([]int, error) {
+	if useSeed {
+		return footballgoals.GenerateWithSeed(count, subject, seed)
 	}
-	return freq
+	return footballgoals.Generate(count, subject)
 }
 
-func RunAnalyzer(count int, competition string, seed *int64) (AnalysisResult, []int, error) {
-	var values []int
-	var err error
-	if seed != nil {
-		values, err = footballgoals.GenerateWithSeed(count, competition, *seed)
-	} else {
-		values, err = footballgoals.Generate(count, competition)
+func SaveDataset(path string, ds Dataset) error {
+	raw, err := json.MarshalIndent(ds, "", "  ")
+	if err != nil {
+		return err
 	}
-	if err != nil || len(values) == 0 {
-		return AnalysisResult{}, nil, errors.New("generation error or empty data")
+	raw = append(raw, '\n')
+	return writeNewFile(path, raw)
+}
+
+func LoadDataset(path string) (Dataset, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return Dataset{}, fmt.Errorf("не вдалося відкрити файл: %w", err)
+	}
+	defer f.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(f, maxJSONBytes+1))
+	if err != nil {
+		return Dataset{}, fmt.Errorf("помилка читання файлу: %w", err)
+	}
+	if len(raw) > maxJSONBytes {
+		return Dataset{}, errors.New("файл перевищує ліміт 1 МіБ")
 	}
 
-	sum, min, max := 0, values[0], values[0]
-	freq := make(map[int]int)
+	var ds Dataset
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&ds); err != nil {
+		return Dataset{}, fmt.Errorf("помилка декодування JSON: %w", err)
+	}
 
-	for _, v := range values {
-		sum += v
-		if v < min {
-			min = v
+	var extra any
+	if err := dec.Decode(&extra); err == nil {
+		return Dataset{}, errors.New("знайдено другий JSON-документ")
+	} else if !errors.Is(err, io.EOF) {
+		return Dataset{}, errors.New("зайві дані після JSON-документа")
+	}
+
+	if ds.SchemaVersion != 1 || ds.Variant != 11 {
+		return Dataset{}, errors.New("непідтримувана версія схеми або варіант")
+	}
+	if _, err := Validate(len(ds.Values), ds.Subject); err != nil {
+		return Dataset{}, err
+	}
+	for _, v := range ds.Values {
+		if v < 0 || v > 10000 {
+			return Dataset{}, errors.New("значення має бути в межах 0..10000")
 		}
-		if v > max {
-			max = v
-		}
-		freq[v]++
+	}
+	if _, err := time.Parse(time.RFC3339, ds.CollectedAt); err != nil {
+		return Dataset{}, errors.New("некоректний формат дати CollectedAt")
 	}
 
-	res := AnalysisResult{
-		Sum:         sum,
-		Min:         min,
-		Max:         max,
-		Avg:         float64(sum) / float64(len(values)),
-		Frequencies: freq,
+	return ds, nil
+}
+
+func RenderHTMLReport(tmplPath, outPath string, data ReportData) error {
+	src, err := os.ReadFile(tmplPath)
+	if err != nil {
+		return fmt.Errorf("не вдалося прочитати шаблон: %w", err)
 	}
 
-	return res, values, nil
+	tmpl, err := template.New("report").Option("missingkey=error").Parse(string(src))
+	if err != nil {
+		return fmt.Errorf("помилка розбору шаблону: %w", err)
+	}
+
+	var out bytes.Buffer
+	if err := tmpl.Execute(&out, data); err != nil {
+		return fmt.Errorf("помилка формування звіту: %w", err)
+	}
+
+	return writeNewFile(outPath, out.Bytes())
+}
+
+func writeNewFile(path string, content []byte) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("порожній шлях до файлу")
+	}
+
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return fmt.Errorf("не вдалося створити файл: %w", err)
+	}
+
+	if _, err := f.Write(content); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return fmt.Errorf("помилка запису у файл: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("помилка закриття файлу: %w", err)
+	}
+	return nil
 }
