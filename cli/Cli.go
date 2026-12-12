@@ -173,16 +173,23 @@ func runAnalyze(args []string) {
 }
 
 func printAnalysis(values []int, res analyzer.AnalysisResult, calcNums []int) {
-	fmt.Println("Дані:", values)
-	fmt.Println("Сума:", res.Sum)
-	fmt.Println("Мінімум:", res.Min)
-	fmt.Println("Максимум:", res.Max)
-	fmt.Printf("Середнє: %.2f\n", res.Avg)
+	fmt.Println("\033[1m\033[36mДані:\033[0m", values)
+	fmt.Println("\033[1m\033[33mСума:\033[0m", "\033[33m", res.Sum, "\033[0m")
+	fmt.Println("\033[1m\033[34mМінімум:\033[0m", "\033[34m", res.Min, "\033[0m")
+	fmt.Println("\033[1m\033[32mМаксимум:\033[0m", "\033[32m", res.Max, "\033[0m")
+	fmt.Printf("\033[1m\033[35mСереднє:\033[0m \033[35m%.2f\033[0m\n", res.Avg)
+
+	fmt.Println("\033[1m\033[33mПовторювані значення (через карту):\033[0m")
 	for k, v := range res.Frequencies {
-		fmt.Printf("Значення %d зустрічається %d раз(ів)\n", k, v)
+		fmt.Println("\033[36mЗначення\033[0m", k, "\033[36mзустрічається\033[0m", v, "\033[36mраз(ів)\033[0m")
 	}
+
 	if len(calcNums) > 0 {
-		fmt.Println("Частота --calculation:", analyzer.CountFrequencies(calcNums))
+		calcFreq := analyzer.CountFrequencies(calcNums)
+		fmt.Println("\033[1m\033[32mЧастота --calculation:\033[0m")
+		for k, v := range calcFreq {
+			fmt.Println("\033[35mЗначення\033[0m", k, "\033[35mзустрічається\033[0m", v, "\033[35mраз(ів)\033[0m")
+		}
 	}
 }
 
