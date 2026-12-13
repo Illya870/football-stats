@@ -134,7 +134,7 @@ func runAnalyze(args []string) {
 	if *savePath != "" {
 		ds := analyzer.Dataset{
 			SchemaVersion: 1,
-			Variant:       11,
+			Variant:       18,
 			Subject:       subject,
 			Source:        source,
 			CollectedAt:   collectedAt,
