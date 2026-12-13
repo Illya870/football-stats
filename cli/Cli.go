@@ -4,13 +4,14 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
 	"football-stats/analyzer"
 )
 
-func Cli(args []string) {
+func cli(args []string) {
 	if len(args) < 1 {
 		PrintHelp()
 		os.Exit(2)
@@ -41,6 +42,7 @@ func runAnalyze(args []string) {
 	inputPath := fs.String("input", "dataset.json", "Вхідний JSON-файл (для offline)")
 	reportPath := fs.String("report", "", "Зберегти HTML-звіт у файл")
 	calculation := fs.String("calculation", "", "Числа через пробіл для частотного аналізу")
+	exportFreqPath := fs.String("export-frequency", "", "Зберегти частоти у JSON-файл")
 
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
@@ -48,6 +50,7 @@ func runAnalyze(args []string) {
 		}
 		os.Exit(2)
 	}
+
 	if fs.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "Зайві позиційні аргументи не підтримуються")
 		os.Exit(2)
@@ -60,13 +63,27 @@ func runAnalyze(args []string) {
 
 	if (visited["save"] && strings.TrimSpace(*savePath) == "") ||
 		(visited["input"] && strings.TrimSpace(*inputPath) == "") ||
-		(visited["report"] && strings.TrimSpace(*reportPath) == "") {
+		(visited["report"] && strings.TrimSpace(*reportPath) == "") ||
+		(visited["export-frequency"] && strings.TrimSpace(*exportFreqPath) == "") {
 		fmt.Fprintln(os.Stderr, "Шлях у прапорці не може бути порожнім")
 		os.Exit(2)
 	}
-	if *savePath != "" && *reportPath != "" && *savePath == *reportPath {
-		fmt.Fprintln(os.Stderr, "--save і --report не можуть вказувати на один файл")
-		os.Exit(2)
+
+	paths := map[string]string{
+		"--save":             *savePath,
+		"--report":           *reportPath,
+		"--export-frequency": *exportFreqPath,
+	}
+	for nameA, pathA := range paths {
+		if pathA == "" {
+			continue
+		}
+		for nameB, pathB := range paths {
+			if nameA != nameB && pathB != "" && pathA == pathB {
+				fmt.Fprintf(os.Stderr, "%s і %s не можуть вказувати на один файл\n", nameA, nameB)
+				os.Exit(2)
+			}
+		}
 	}
 
 	var values []int
@@ -80,16 +97,19 @@ func runAnalyze(args []string) {
 			fmt.Fprintln(os.Stderr, "--input не використовується в режимі online")
 			os.Exit(2)
 		}
+
 		validSubj, err := analyzer.Validate(*count, *competition)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Помилка вхідних даних:", err)
 			os.Exit(2)
 		}
+
 		vals, err := analyzer.GenerateValues(*count, validSubj, visited["seed"], *seed)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Помилка генератора:", err)
 			os.Exit(1)
 		}
+
 		values = vals
 		subject = validSubj
 		source = "generator"
@@ -100,11 +120,13 @@ func runAnalyze(args []string) {
 			fmt.Fprintln(os.Stderr, "--count, --competition, --seed, --save не використовуються в режимі offline")
 			os.Exit(2)
 		}
+
 		ds, err := analyzer.LoadDataset(*inputPath)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Помилка завантаження JSON:", err)
 			os.Exit(1)
 		}
+
 		values = ds.Values
 		subject = ds.Subject
 		source = ds.Source
@@ -129,6 +151,14 @@ func runAnalyze(args []string) {
 	}
 
 	printAnalysis(values, res, calcNums)
+
+	if *exportFreqPath != "" {
+		if err := analyzer.SaveFrequencyJSON(*exportFreqPath, subject, res.Frequencies); err != nil {
+			fmt.Fprintln(os.Stderr, "Помилка збереження частот у JSON:", err)
+			os.Exit(1)
+		}
+		fmt.Println("Частоти збережено:", *exportFreqPath)
+	}
 
 	savedJSON := false
 	if *savePath != "" {
@@ -172,6 +202,19 @@ func runAnalyze(args []string) {
 	}
 }
 
+func printSortedFrequencies(freq map[int]int, colorCode string) {
+	keys := make([]int, 0, len(freq))
+	for k := range freq {
+		keys = append(keys, k)
+	}
+	sort.Ints(keys)
+
+	for _, k := range keys {
+		fmt.Printf("\033[%smЗначення\033[0m %d \033[%smзустрічається\033[0m %d \033[%smраз(ів)\033[0m\n",
+			colorCode, k, colorCode, freq[k], colorCode)
+	}
+}
+
 func printAnalysis(values []int, res analyzer.AnalysisResult, calcNums []int) {
 	fmt.Println("\033[1m\033[36mДані:\033[0m", values)
 	fmt.Println("\033[1m\033[33mСума:\033[0m", "\033[33m", res.Sum, "\033[0m")
@@ -180,22 +223,17 @@ func printAnalysis(values []int, res analyzer.AnalysisResult, calcNums []int) {
 	fmt.Printf("\033[1m\033[35mСереднє:\033[0m \033[35m%.2f\033[0m\n", res.Avg)
 
 	fmt.Println("\033[1m\033[33mПовторювані значення (через карту):\033[0m")
-	for k, v := range res.Frequencies {
-		fmt.Println("\033[36mЗначення\033[0m", k, "\033[36mзустрічається\033[0m", v, "\033[36mраз(ів)\033[0m")
-	}
+	printSortedFrequencies(res.Frequencies, "36")
 
 	if len(calcNums) > 0 {
 		calcFreq := analyzer.CountFrequencies(calcNums)
 		fmt.Println("\033[1m\033[32mЧастота --calculation:\033[0m")
-		for k, v := range calcFreq {
-			fmt.Println("\033[35mЗначення\033[0m", k, "\033[35mзустрічається\033[0m", v, "\033[35mраз(ів)\033[0m")
-		}
+		printSortedFrequencies(calcFreq, "35")
 	}
 }
 
 func PrintHelp() {
 	fmt.Println("Використання: go run . [analyze|help|version]")
-	fmt.Println("  analyze [--mode online|offline] --count <5-100> --competition <назва> [--seed N] [--save файл.json] [--report звіт.html]")
-	fmt.Println("  analyze --mode offline [--input dataset.json] [--report звіт.html]")
-	fmt.Println("  Наявні вихідні файли не перезаписуються.")
+	fmt.Println("  analyze --mode online|offline --count <5-100> --competition <назва> [--seed N] [--save файл.json] [--report звіт.html] [--export-frequency частоти.json]")
+	fmt.Println("  analyze --mode offline [--input dataset.json] [--report звіт.html] [--export-frequency частоти.json]")
 }

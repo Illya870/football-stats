@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/compilyator/VNTU_GoLang/labs/Lab2Data/footballgoals"
+	"github.com/compilyator/VNTU_Golang/labs/Lab2Data/footballgoals"
 )
 
 const maxJSONBytes = 1 << 20
@@ -44,6 +44,16 @@ type ReportData struct {
 	GeneratedAt string
 	Result      AnalysisResult
 	Values      []int
+}
+
+type FrequencyEntry struct {
+	Goal  int `json:"goal"`
+	Count int `json:"count"`
+}
+
+type FrequencyReport struct {
+	Competition string           `json:"competition"`
+	Frequencies []FrequencyEntry `json:"frequencies"`
 }
 
 func Validate(count int, competition string) (string, error) {
@@ -175,6 +185,28 @@ func LoadDataset(path string) (Dataset, error) {
 	return ds, nil
 }
 
+func SaveFrequencyJSON(path, competition string, freq map[int]int) error {
+	entries := make([]FrequencyEntry, 0, len(freq))
+	for goal, count := range freq {
+		entries = append(entries, FrequencyEntry{
+			Goal:  goal,
+			Count: count,
+		})
+	}
+
+	report := FrequencyReport{
+		Competition: competition,
+		Frequencies: entries,
+	}
+
+	raw, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	return writeNewFile(path, raw)
+}
+
 func RenderHTMLReport(tmplPath, outPath string, data ReportData) error {
 	src, err := os.ReadFile(tmplPath)
 	if err != nil {
@@ -209,9 +241,11 @@ func writeNewFile(path string, content []byte) error {
 		_ = os.Remove(path)
 		return fmt.Errorf("помилка запису у файл: %w", err)
 	}
+
 	if err := f.Close(); err != nil {
 		_ = os.Remove(path)
 		return fmt.Errorf("помилка закриття файлу: %w", err)
 	}
+
 	return nil
 }
