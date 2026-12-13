@@ -157,7 +157,7 @@ func LoadDataset(path string) (Dataset, error) {
 		return Dataset{}, errors.New("зайві дані після JSON-документа")
 	}
 
-	if ds.SchemaVersion != 1 || ds.Variant != 11 {
+	if ds.SchemaVersion != 1 || ds.Variant != 18 {
 		return Dataset{}, errors.New("непідтримувана версія схеми або варіант")
 	}
 	if _, err := Validate(len(ds.Values), ds.Subject); err != nil {
